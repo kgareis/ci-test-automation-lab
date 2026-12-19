@@ -1,20 +1,33 @@
 name: Continuous Integration
 
-on: push
+on:
+  push:
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   unit-tests:
+    name: ${{ github.event_name == 'pull_request' && 'pr-unit-tests' || 'push-unit-tests' }}
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
 
+      - name: Show Checkout Context
+        run: |
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Git reference: $GITHUB_REF"
+          echo "Event commit: $GITHUB_SHA"
+          echo "Checked-out commit:"
+          git log -1 --oneline
+
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -22,4 +35,19 @@ jobs:
         run: python -m pip install -r requirements.txt
 
       - name: Execute Unit Tests
-        run: python -m pytest tests/unit -v
+        run: |
+          python -m pytest tests/unit -v \
+            --junitxml=reports/unit-tests.xml \
+            --html=reports/unit-tests.html \
+            --self-contained-html
+
+      - name: Upload Test Artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-results
+          path: |
+            reports/unit-tests.xml
+            reports/unit-tests.html
+          retention-days: 14
+          if-no-files-found: error
