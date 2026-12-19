@@ -125,3 +125,74 @@ jobs:
             reports/docker/unit-tests.html
           retention-days: 14
           if-no-files-found: error
+
+  docker-integration-tests:
+    if: github.event_name == 'push'
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+
+    permissions:
+      packages: read
+
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+    steps:
+      - name: Login to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io \
+            --username "$GITHUB_ACTOR" \
+            --password-stdin
+
+      - name: Pull Docker Image
+        run: docker pull "$IMAGE_NAME:$GITHUB_SHA"
+
+      - name: Start Integration Test Container
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports/integration"
+
+          docker run -d \
+            --name integration-test-env \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/reports/integration,target=/app/reports" \
+            "$IMAGE_NAME:$GITHUB_SHA" sleep infinity
+
+      - name: Environment Initialization
+        shell: bash
+        run: |
+          docker exec integration-test-env \
+            python -m scripts.initialize_test_environment \
+            2>&1 | tee reports/integration/initialization.log
+
+      - name: Environment Validation
+        shell: bash
+        run: |
+          docker exec integration-test-env \
+            python -m scripts.validate_test_environment \
+            2>&1 | tee reports/integration/validation.log
+
+      - name: Execute Integration Tests
+        run: |
+          docker exec integration-test-env \
+            python -m pytest tests/integration -v \
+            --junitxml=reports/integration-tests.xml \
+            --html=reports/integration-tests.html \
+            --self-contained-html
+
+      - name: Teardown Test Environment
+        if: always()
+        run: |
+          if docker container inspect integration-test-env \
+            > /dev/null 2>&1; then
+            docker rm -f integration-test-env
+          fi
+
+      - name: Upload Integration Test Artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-integration-test-results
+          path: reports/integration/
+          retention-days: 14
+          if-no-files-found: warn
