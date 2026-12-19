@@ -83,3 +83,45 @@ jobs:
 
       - name: Publish Docker Image
         run: docker push "$IMAGE_NAME:$GITHUB_SHA"
+
+  docker-unit-tests:
+    if: github.event_name == 'push'
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+
+    permissions:
+      packages: read
+
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+    steps:
+      - name: Login to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io \
+            --username "$GITHUB_ACTOR" \
+            --password-stdin
+
+      - name: Pull Docker Image
+        run: docker pull "$IMAGE_NAME:$GITHUB_SHA"
+
+      - name: Execute Tests in Docker Container
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports/docker"
+
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/reports/docker,target=/app/reports" \
+            "$IMAGE_NAME:$GITHUB_SHA"
+
+      - name: Upload Docker Test Artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-unit-test-results
+          path: |
+            reports/docker/unit-tests.xml
+            reports/docker/unit-tests.html
+          retention-days: 14
+          if-no-files-found: error
